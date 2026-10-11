@@ -1,5 +1,5 @@
 name: ResourceGenerator
-version: 1.2-SNAPSHOT
+version: 1.2
 main: com.noasaba.resourceGenerator.ResourceGenerator
 api-version: '26.2'
 depend:

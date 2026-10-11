@@ -28,7 +28,7 @@
 
 ### Installation
 
-1. Download the `ResourceGenerator-1.2-SNAPSHOT.jar` file.
+1. Download the `ResourceGenerator-1.2.jar` file.
 2. Place it into your server's `plugins` folder.
 3. Restart your server or reload plugins.
 4. Ensure `Multiverse-Core` and `Multiverse-NetherPortals` are installed.
@@ -46,7 +46,7 @@
 ### Plugin Information
 
 - **Plugin Name:** ResourceGenerator
-- **Version:** 1.2-SNAPSHOT
+- **Version:** 1.2
 - **API Version:** 26.2
 - **Author:** nanosize
 
@@ -81,7 +81,7 @@ See [LICENSE](LICENSE) for details.
 
 ### インストール方法
 
-1. `ResourceGenerator-1.2-SNAPSHOT.jar` をダウンロード。
+1. `ResourceGenerator-1.2.jar` をダウンロード。
 2. サーバーの `plugins` フォルダに配置。
 3. サーバーを再起動またはプラグインをリロード。
 4. `Multiverse-Core` と `Multiverse-NetherPortals` が導入されていることを確認。
@@ -98,7 +98,7 @@ See [LICENSE](LICENSE) for details.
 ### プラグイン情報
 
 - **プラグイン名:** ResourceGenerator
-- **バージョン:** 1.2-SNAPSHOT
+- **バージョン:** 1.2
 - **API バージョン:** 26.2
 - **作者:** nanosize
 
