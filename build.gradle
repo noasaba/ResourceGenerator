@@ -3,34 +3,30 @@ plugins {
 }
 
 group = 'com.noasaba'
-version = '1.2'
+version = '1.2.1'
 
 repositories {
     mavenCentral()
     maven {
-        name = "spigotmc-repo"
-        url = "https://hub.spigotmc.org/nexus/content/repositories/snapshots/"
-    }
-    maven {
-        name = "sonatype"
-        url = "https://oss.sonatype.org/content/groups/public/"
+        name = "papermc"
+        url = "https://repo.papermc.io/repository/maven-public/"
     }
     maven {
         url = "https://repo.onarandombox.com/multiverse-releases/"
+        content { includeGroup 'org.mvplugins.multiverse.core'; includeGroup 'org.mvplugins.multiverse.netherportals' }
     }
 }
 
 dependencies {
-    compileOnly("org.spigotmc:spigot-api:26.2-R0.1-SNAPSHOT")
+    compileOnly("io.papermc.paper:paper-api:26.3.build.277-stable")
 
     // Multiverse-Core の依存関係
-    compileOnly 'org.mvplugins.multiverse.core:multiverse-core:5.8.1'
+    compileOnly('org.mvplugins.multiverse.core:multiverse-core:5.6.2') { transitive = false }
+    compileOnly('org.mvplugins.multiverse.netherportals:multiverse-netherportals:5.0.4') { transitive = false }
 
-    // Multiverse-NetherPortals の依存関係
-    compileOnly 'org.mvplugins.multiverse.netherportals:multiverse-netherportals:5.1.0'
 }
 
-def targetJavaVersion = 21
+def targetJavaVersion = 25
 java {
     def javaVersion = JavaVersion.toVersion(targetJavaVersion)
     sourceCompatibility = javaVersion
@@ -56,3 +52,11 @@ processResources {
     }
     outputs.upToDateWhen { false } // plugin.ymlのバージョンを確実に更新
 }
+
+dependencies {
+    testImplementation 'io.papermc.paper:paper-api:26.3.build.277-stable'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.12.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.12.2'
+}
+
+test { useJUnitPlatform() }

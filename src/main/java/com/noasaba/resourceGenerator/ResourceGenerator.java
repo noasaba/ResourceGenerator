@@ -8,6 +8,12 @@ import org.bukkit.Bukkit;
 import org.bukkit.Difficulty;
 import org.bukkit.GameRule;
 import org.bukkit.Registry;
+import org.bukkit.PortalType;
+import org.mvplugins.multiverse.netherportals.MultiverseNetherPortals;
+import java.nio.file.*;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.logging.Level;
 import org.bukkit.World;
 import org.bukkit.WorldType;
 import org.bukkit.command.Command;
@@ -155,74 +161,106 @@ public final class ResourceGenerator extends JavaPlugin {
      * シード値 seed がnullならランダム、指定があればその値に。
      * master & dimension_commands を適用。
      */
-    private void createResourceWorld(Player player, FileConfiguration config, Long seedLong) {
+    private void createResourceWorld(CommandSender player, FileConfiguration config, Long seedLong) {
         if (worldManager == null) {
             player.sendMessage("Multiverse-Core が見つからないため、ワールドを作成できません。");
             return;
         }
 
-        // last_world_id を読み込み
-        int baseId = config.getInt("last_world_id", 0);
-        int attempt = 0;
-        final int MAX_TRY = 100;
-
-        String overworldName, netherName, endName;
-        while (true) {
-            baseId++;
-            overworldName = "re_world_" + baseId;
-            netherName    = "re_world_nether_" + baseId;
-            endName       = "re_world_the_end_" + baseId;
-
-            // 既に同名ワールドが存在するかチェック
-            if (!worldManager.isWorld(overworldName)
-                    && !worldManager.isWorld(netherName)
-                    && !worldManager.isWorld(endName)) {
-                // 衝突なし
-                break;
-            }
-            attempt++;
-            if (attempt >= MAX_TRY) {
-                player.sendMessage("ワールド名が連続で衝突しすぎです。config.yml の last_world_id を修正してください。");
+        int previous = config.getInt("last_world_id", 0);
+        int id = previous;
+        List<String> names;
+        do {
+            if (id == Integer.MAX_VALUE || id - previous >= 100) {
+                player.sendMessage("空き番号がありません。last_world_id を確認してください。");
                 return;
             }
-        }
+            id++;
+            names = List.of("re_world_" + id, "re_world_nether_" + id, "re_world_the_end_" + id);
+        } while (names.stream().anyMatch(this::occupied));
 
-        // ワールド作成
-        boolean overworldCreated = createWorld(overworldName, World.Environment.NORMAL, seedLong);
-        boolean netherCreated = createWorld(netherName, World.Environment.NETHER, seedLong);
-        boolean endCreated = createWorld(endName, World.Environment.THE_END, seedLong);
-
-        if (!overworldCreated || !netherCreated || !endCreated) {
-            getLogger().severe("資源ワールドの作成に失敗しました: overworld=" + overworldCreated
-                    + ", nether=" + netherCreated + ", end=" + endCreated);
-            player.sendMessage("資源ワールドの作成に失敗しました。サーバーログを確認してください。");
+        List<Runnable> undo = new ArrayList<>();
+        try {
+            MultiverseNetherPortals portals = (MultiverseNetherPortals)
+                    Bukkit.getPluginManager().getPlugin("Multiverse-NetherPortals");
+            if (portals == null || !portals.isEnabled()) throw new IllegalStateException("Multiverse-NetherPortals");
+            World.Environment[] env = {World.Environment.NORMAL, World.Environment.NETHER, World.Environment.THE_END};
+            String[] types = {"overworld", "nether", "end"};
+            for (int i = 0; i < names.size(); i++) {
+                String name = names.get(i);
+                if (occupied(name) || !createWorld(name, env[i], seedLong)) {
+                    throw new IllegalStateException("作成失敗: " + name);
+                }
+                World created = Bukkit.getWorld(name);
+                if (created != null && !dimension(name).toAbsolutePath().normalize().equals(created.getWorldFolder().toPath().toAbsolutePath().normalize())) throw new IllegalStateException("Unexpected dimension path: " + name);
+                if (created == null) throw new IllegalStateException("未ロード: " + name);
+                undo.add(() -> rollbackWorld(name, created));
+            }
+            for (String name : names) applyMasterCommands(name, config, player);
+            for (int i = 0; i < names.size(); i++) {
+                applyDimensionCommands(types[i], names.get(i), config, player);
+            }
+            for (int i = 1; i <= 2; i++) {
+                PortalType type = i == 1 ? PortalType.NETHER : PortalType.ENDER;
+                link(portals, names.get(0), names.get(i), type, undo);
+                link(portals, names.get(i), names.get(0), type, undo);
+            }
+            config.set("last_world_id", id);
+            Path file = getDataFolder().toPath().resolve("config.yml");
+            Path temp = Files.createTempFile(file.getParent(), "config-", ".tmp");
+            config.save(temp.toFile());
+            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            config.set("last_world_id", previous);
+            for (int i = undo.size() - 1; i >= 0; i--) {
+                try { undo.get(i).run(); }
+                catch (RuntimeException | LinkageError problem) { failure.addSuppressed(problem); }
+            }
+            getLogger().log(Level.SEVERE, "資源ワールド作成中断: " + names, failure);
+            player.sendMessage("作成を中断しました。番号は更新していません。ログを確認してください。");
             return;
         }
+        player.sendMessage("資源ワールド " + names.get(0) + " を作成しました。 (シード: "
+                + (seedLong == null ? "ランダム" : seedLong) + ")");
+    }
 
-        // ネザー & エンド ポータルリンク (Multiverse-NetherPortals)
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "mvnp link nether " + overworldName + " " + netherName);
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "mvnp link nether " + netherName + " " + overworldName);
+    private Path dimension(String name) {
+        return Bukkit.getWorlds().getFirst().getWorldFolder().toPath()
+                .resolveSibling(name);
+    }
 
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "mvnp link end " + overworldName + " " + endName);
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "mvnp link end " + endName + " " + overworldName);
+    private boolean occupied(String name) {
+        return worldManager.isWorld(name) || Bukkit.getWorld(name) != null
+                || !Files.notExists(dimension(name), LinkOption.NOFOLLOW_LINKS)
+                || !Files.notExists(Bukkit.getWorldContainer().toPath().resolve(name), LinkOption.NOFOLLOW_LINKS);
+    }
 
-        // last_world_id を更新
-        config.set("last_world_id", baseId);
-        saveConfig();
+    private void rollbackWorld(String name, World created) {
+        if (Bukkit.getWorld(name) != created || !created.getPlayers().isEmpty()
+                || !worldManager.removeWorld(name).isSuccess() || Bukkit.getWorld(name) != null) {
+            throw new IllegalStateException("安全に解除できません: " + name);
+        }
+        try {
+            Path dir = dimension(name);
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing " + dir);
+            Path backup = Files.createTempDirectory(getDataFolder().toPath(), "rollback-");
+            Files.move(dir, backup.resolve(name), StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException ex) {
+            throw new IllegalStateException("退避失敗: " + name, ex);
+        }
+    }
 
-        // master(共通)コマンド
-        applyMasterCommands(overworldName, config, player);
-        applyMasterCommands(netherName, config, player);
-        applyMasterCommands(endName, config, player);
-
-        // ディメンション別コマンド
-        applyDimensionCommands("overworld", overworldName, config, player);
-        applyDimensionCommands("nether", netherName, config, player);
-        applyDimensionCommands("end", endName, config, player);
-
-        // 完了メッセージ
-        String seedMsg = (seedLong == null) ? "ランダム" : seedLong.toString();
-        player.sendMessage("資源ワールド " + overworldName + " を作成しました。 (シード: " + seedMsg + ")");
+    private void link(MultiverseNetherPortals portals, String from, String to, PortalType type,
+                      List<Runnable> undo) {
+        String old = portals.getWorldLink(from, type);
+        if (to.equals(old)) return;
+        if (old != null) throw new IllegalStateException("リンク競合: " + from);
+        undo.add(() -> {
+            if (to.equals(portals.getWorldLink(from, type)) && !portals.removeWorldLink(from, to, type))
+                throw new IllegalStateException("リンク解除失敗: " + from);
+        });
+        if (!portals.addWorldLink(from, to, type) || !to.equals(portals.getWorldLink(from, type)))
+            throw new IllegalStateException("リンク作成失敗: " + from);
     }
 
     private boolean createWorld(String worldName, World.Environment environment, Long seed) {
@@ -238,7 +276,7 @@ public final class ResourceGenerator extends JavaPlugin {
     /**
      * master セクションを実行 ("execute in <world> run <cmd>" を付与)
      */
-    private void applyMasterCommands(String actualWorldName, FileConfiguration config, Player player) {
+    private void applyMasterCommands(String actualWorldName, FileConfiguration config, CommandSender player) {
         List<String> masterCommands = config.getStringList("master");
         if (masterCommands.isEmpty()) return;
 
@@ -252,7 +290,7 @@ public final class ResourceGenerator extends JavaPlugin {
      * dimension_commands.overworld / nether / end を実行
      */
     private void applyDimensionCommands(String dimensionKey, String actualWorldName,
-                                        FileConfiguration config, Player player) {
+                                        FileConfiguration config, CommandSender player) {
         List<String> commands = config.getStringList("dimension_commands." + dimensionKey);
         if (commands.isEmpty()) {
             getLogger().info("[" + dimensionKey + "] 用のコマンドは未設定。");
@@ -267,15 +305,14 @@ public final class ResourceGenerator extends JavaPlugin {
     private void executeWorldCommand(String worldName, String command) {
         World world = Bukkit.getWorld(worldName);
         if (world == null) {
-            getLogger().warning("コマンド対象のワールドがロードされていません: " + worldName);
-            return;
+            throw new IllegalStateException("コマンド対象のワールドがロードされていません: " + worldName);
         }
 
         String[] parts = command.trim().split("\\s+");
         if (parts.length == 3 && parts[0].equalsIgnoreCase("gamerule")) {
             GameRule<?> gameRule = findGameRule(parts[1]);
             if (gameRule == null || !setGameRule(world, gameRule, parts[2])) {
-                getLogger().warning("ゲームルールの適用に失敗しました (" + worldName + "): " + command);
+                throw new IllegalStateException("ゲームルールの適用に失敗しました (" + worldName + "): " + command);
             }
             return;
         }
@@ -283,14 +320,14 @@ public final class ResourceGenerator extends JavaPlugin {
             try {
                 world.setDifficulty(Difficulty.valueOf(parts[1].toUpperCase(Locale.ROOT)));
             } catch (IllegalArgumentException e) {
-                getLogger().warning("難易度の適用に失敗しました (" + worldName + "): " + command);
+                throw new IllegalStateException("難易度の適用に失敗しました (" + worldName + "): " + command);
             }
             return;
         }
 
         String finalCommand = command.replace("{world}", worldName);
         if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCommand)) {
-            getLogger().warning("コマンドの実行に失敗しました (" + worldName + "): " + finalCommand);
+            throw new IllegalStateException("コマンドの実行に失敗しました (" + worldName + "): " + finalCommand);
         }
     }
 
@@ -314,12 +351,26 @@ public final class ResourceGenerator extends JavaPlugin {
     }
 
     private GameRule<?> findGameRule(String name) {
+        String key = ruleKey(name);
         for (GameRule<?> gameRule : Registry.GAME_RULE) {
             if (gameRule.getName().equalsIgnoreCase(name)
-                    || gameRule.getKey().toString().equalsIgnoreCase(name)) {
+                    || gameRule.getKey().toString().equals(key)) {
                 return gameRule;
             }
         }
         return null;
+    }
+
+    // Paper 26.x uses namespaced snake_case keys. Preserve old config.yml names.
+    static String ruleKey(String name) {
+        if (name.contains(":")) return name.toLowerCase(Locale.ROOT);
+        String key = switch (name.toLowerCase(Locale.ROOT)) {
+            case "doweathercycle", "do_weather_cycle" -> "advance_weather";
+            case "dodaylightcycle", "do_daylight_cycle" -> "advance_time";
+            case "keepinventory" -> "keep_inventory";
+            case "mobgriefing" -> "mob_griefing";
+            default -> name.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
+        };
+        return "minecraft:" + key;
     }
 }

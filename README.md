@@ -106,3 +106,16 @@ See [LICENSE](LICENSE) for details.
 
 本プロジェクトは GNU General Public License (GPL) バージョン 3 の下でライセンスされています。  
 詳細は [LICENSE](LICENSE) ファイルをご覧ください。
+
+## Paper 26.3 / Crafty
+
+Build with JDK 25 and `bash gradlew clean build`. Use the CI artifact, not historical
+binaries checked into this repository. Requires Multiverse-Core and Multiverse-NetherPortals.
+The counter records the last successful ID. If a command fails, inspect the log and
+`plugins/ResourceGenerator/rollback-*` before retrying. External command side effects
+and server crashes cannot be rolled back automatically.
+
+The main branch publishes only to the Crafty shared library. No game server is restarted.
+Set repository variables CRAFTY_URL, CRAFTY_PLUGIN_ID, TS_CLIENT_ID and TS_AUDIENCE,
+and the project-specific secret CRAFTY_PUBLISH_TOKEN. Restrict Tailscale federation
+to this repository's main branch, tag:resourcegenerator-ci and the manager on TCP 443.
